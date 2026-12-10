@@ -1,0 +1,255 @@
+// Daily app — API unique. Auth : en-tête x-key (comparé au hash stocké dans config).
+// Le cron (pg_cron toutes les heures) appelle { action: "cron" } avec l'en-tête x-cron.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false },
+});
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type, x-key, x-cron",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+const TZ = "Europe/Paris";
+const today = (d = new Date()) => new Intl.DateTimeFormat("fr-CA", { timeZone: TZ }).format(d); // YYYY-MM-DD
+const parisHour = () => Number(new Intl.DateTimeFormat("fr-FR", { timeZone: TZ, hour: "numeric", hour12: false }).format(new Date()));
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + "T12:00:00Z") - Date.parse(b + "T12:00:00Z")) / 86400000);
+const addDays = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+const isDay = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+let cfgCache: Record<string, string> | null = null;
+async function cfg() {
+  if (!cfgCache) {
+    const { data } = await db.from("config").select("key,value");
+    cfgCache = Object.fromEntries((data ?? []).map((r) => [r.key, r.value]));
+  }
+  return cfgCache;
+}
+async function sha256(s: string) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- échéances ----------
+async function dueItems() {
+  const t = today();
+  const { data: trackers } = await db.from("trackers").select("*").eq("active", true).eq("kind", "interval").eq("remind", true);
+  const out: { id: number; name: string; emoji: string; left: number; doneToday: boolean }[] = [];
+  for (const tr of trackers ?? []) {
+    const { data: last } = await db.from("logs").select("day").eq("tracker_id", tr.id).order("day", { ascending: false }).limit(1);
+    const lastDay = last?.[0]?.day as string | undefined;
+    const left = lastDay ? dayDiff(addDays(lastDay, tr.interval_days ?? 1), t) : 0;
+    out.push({ id: tr.id, name: tr.name, emoji: tr.emoji, left, doneToday: lastDay === t });
+  }
+  return out;
+}
+
+async function sendPush(title: string, body: string) {
+  const c = await cfg();
+  webpush.setVapidDetails("mailto:daily-app@users.noreply.github.com", c.vapid_public, c.vapid_private);
+  const { data: subs } = await db.from("push_subs").select("*");
+  let sent = 0;
+  for (const s of subs ?? []) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify({ title, body, url: "./" }),
+        { TTL: 6 * 3600 },
+      );
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await db.from("push_subs").delete().eq("endpoint", s.endpoint);
+      else console.error("push", code, (e as Error).message);
+    }
+  }
+  return sent;
+}
+
+async function cron(force?: string) {
+  const c = await cfg();
+  const [morning, evening] = (c.push_hours ?? "9,21").split(",").map(Number);
+  const h = parisHour();
+  const slot = force ?? (h === morning ? "morning" : h === evening ? "evening" : null);
+  if (!slot) return { skipped: h };
+  const items = await dueItems();
+  if (slot === "morning") {
+    const due = items.filter((i) => i.left <= 0 && !i.doneToday);
+    if (!due.length) return { slot, sent: 0 };
+    const body = due.map((i) => `${i.emoji} ${i.name}${i.left < 0 ? ` (en retard de ${-i.left} j)` : ""}`).join(" · ");
+    return { slot, sent: await sendPush("Aujourd'hui", body) };
+  }
+  const left = items.filter((i) => i.left <= 0 && !i.doneToday);
+  if (!left.length) return { slot, sent: 0 };
+  return { slot, sent: await sendPush("Pas encore fait", left.map((i) => `${i.emoji} ${i.name}`).join(" · ")) };
+}
+
+// ---------- import Apple Santé ----------
+// Format A (Raccourci) : { day?, steps, sleep_min | sleep_hours, weight, exercise_min, active_kcal, workouts?: [{type, minutes, kcal, start}] }
+// Format B (Health Auto Export) : { data: { metrics: [{ name, data: [{ date, qty }] }], workouts: [...] } }
+const num = (v: unknown) => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).replace(",", ".").replace(/[^\d.\-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+};
+async function importHealth(p: Record<string, unknown>) {
+  const rows = new Map<string, Record<string, number | null>>();
+  const row = (d: string) => rows.get(d) ?? (rows.set(d, {}), rows.get(d)!);
+  const workouts: { day: string; type: string; minutes: number | null; kcal: number | null; start_at: string | null }[] = [];
+
+  const data = p.data as { metrics?: unknown[]; workouts?: unknown[] } | undefined;
+  if (data && (data.metrics || data.workouts)) {
+    const map: Record<string, [string, (q: number) => number]> = {
+      step_count: ["steps", (q) => q],
+      sleep_analysis: ["sleep_min", (q) => q * 60],
+      weight_body_mass: ["weight", (q) => q],
+      apple_exercise_time: ["exercise_min", (q) => q],
+      active_energy: ["active_kcal", (q) => q],
+    };
+    for (const m of (data.metrics ?? []) as { name: string; units?: string; data: Record<string, unknown>[] }[]) {
+      const target = map[m.name];
+      if (!target) continue;
+      for (const pt of m.data ?? []) {
+        const d = String(pt.date ?? "").slice(0, 10);
+        const q = num(pt.qty ?? pt.totalSleep ?? pt.asleep);
+        if (!isDay(d) || q === null) continue;
+        let v = target[1](q);
+        if (m.name === "active_energy" && m.units === "kJ") v = v / 4.184;
+        const r = row(d);
+        r[target[0]] = (target[0] === "weight" ? 0 : (r[target[0]] ?? 0)) + v;
+      }
+    }
+    for (const w of (data.workouts ?? []) as Record<string, unknown>[]) {
+      const start = String(w.start ?? "");
+      const d = start.slice(0, 10);
+      if (!isDay(d)) continue;
+      const dur = num(w.duration);
+      const kcal = num((w.activeEnergyBurned as { qty?: unknown })?.qty ?? w.activeEnergy);
+      workouts.push({ day: d, type: String(w.name ?? "Séance"), minutes: dur === null ? null : Math.round(dur > 600 ? dur / 60 : dur), kcal: kcal === null ? null : Math.round(kcal), start_at: start.replace(" ", "T").replace(/ ([+-]\d{2})(\d{2})$/, "$1:$2") || null });
+    }
+  } else {
+    const d = isDay(p.day) ? (p.day as string) : today();
+    const r = row(d);
+    if (num(p.steps) !== null) r.steps = num(p.steps);
+    if (num(p.sleep_min) !== null) r.sleep_min = num(p.sleep_min);
+    else if (num(p.sleep_hours) !== null) r.sleep_min = num(p.sleep_hours)! * 60;
+    if (num(p.weight) !== null) r.weight = num(p.weight);
+    if (num(p.exercise_min) !== null) r.exercise_min = num(p.exercise_min);
+    if (num(p.active_kcal) !== null) r.active_kcal = num(p.active_kcal);
+    for (const w of (Array.isArray(p.workouts) ? p.workouts : []) as Record<string, unknown>[]) {
+      workouts.push({ day: d, type: String(w.type ?? "Séance"), minutes: num(w.minutes), kcal: num(w.kcal), start_at: (w.start as string) ?? null });
+    }
+  }
+
+  for (const [day, r] of rows) {
+    const clean: Record<string, unknown> = { day, updated_at: new Date().toISOString() };
+    for (const [k, v] of Object.entries(r)) if (v !== null) clean[k] = k === "weight" ? Math.round(v * 10) / 10 : Math.round(v);
+    await db.from("days").upsert(clean, { onConflict: "day" });
+  }
+  if (workouts.length) {
+    const ds = [...new Set(workouts.map((w) => w.day))];
+    await db.from("workouts").delete().eq("source", "santé").in("day", ds);
+    await db.from("workouts").insert(workouts.map((w) => ({ ...w, source: "santé" })));
+  }
+  return { days: rows.size, workouts: workouts.length };
+}
+
+// ---------- état ----------
+async function state() {
+  const t = today();
+  const from = addDays(t, -400);
+  const [trackers, logs, days, workouts] = await Promise.all([
+    db.from("trackers").select("*").order("sort").order("id"),
+    db.from("logs").select("id,tracker_id,day,done_at,note").gte("day", from).order("day", { ascending: false }),
+    db.from("days").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
+    db.from("workouts").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
+  ]);
+  const c = await cfg();
+  return { today: t, trackers: trackers.data, logs: logs.data, days: days.data, workouts: workouts.data, vapid_public: c.vapid_public, push_hours: c.push_hours };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "POST only" }, 405);
+  let p: Record<string, unknown> = {};
+  try { p = await req.json(); } catch { return json({ error: "JSON invalide" }, 400); }
+  const c = await cfg();
+
+  if (p.action === "cron") {
+    if (req.headers.get("x-cron") !== c.cron_secret) return json({ error: "interdit" }, 401);
+    return json(await cron(p.force as string | undefined));
+  }
+  const key = req.headers.get("x-key") ?? (p.key as string | undefined) ?? "";
+  if (!key || (await sha256(key)) !== c.api_key_sha256) return json({ error: "clé invalide" }, 401);
+
+  try {
+    switch (p.action) {
+      case "state":
+        return json(await state());
+      case "log": {
+        const day = isDay(p.day) ? p.day : today();
+        const { data, error } = await db.from("logs").insert({ tracker_id: p.tracker_id, day, note: p.note ?? null }).select().single();
+        if (error) throw error;
+        return json(data);
+      }
+      case "unlog":
+        await db.from("logs").delete().eq("id", p.id);
+        return json({ ok: true });
+      case "toggle": {
+        const day = isDay(p.day) ? p.day : today();
+        const { data: ex } = await db.from("logs").select("id").eq("tracker_id", p.tracker_id).eq("day", day);
+        if (ex?.length) { await db.from("logs").delete().in("id", ex.map((e) => e.id)); return json({ done: false }); }
+        await db.from("logs").insert({ tracker_id: p.tracker_id, day });
+        return json({ done: true });
+      }
+      case "tracker_save": {
+        const t = p.tracker as Record<string, unknown>;
+        const row = { name: t.name, emoji: t.emoji || "✅", kind: t.kind, interval_days: t.kind === "interval" ? Number(t.interval_days) || 1 : null, remind: !!t.remind, active: t.active !== false, sort: Number(t.sort) || 0 };
+        const q = t.id ? db.from("trackers").update(row).eq("id", t.id) : db.from("trackers").insert(row);
+        const { error } = await q;
+        if (error) throw error;
+        return json({ ok: true });
+      }
+      case "tracker_delete":
+        await db.from("trackers").delete().eq("id", p.id);
+        return json({ ok: true });
+      case "day_save": {
+        const day = isDay(p.day) ? p.day : today();
+        const row: Record<string, unknown> = { day, updated_at: new Date().toISOString() };
+        for (const k of ["mood", "energy", "note", "weight"]) if (k in p) row[k] = p[k] === "" ? null : p[k];
+        const { error } = await db.from("days").upsert(row, { onConflict: "day" });
+        if (error) throw error;
+        return json({ ok: true });
+      }
+      case "workout_add": {
+        const { error } = await db.from("workouts").insert({ day: isDay(p.day) ? p.day : today(), type: p.type || "Séance", minutes: num(p.minutes), source: "manuel" });
+        if (error) throw error;
+        return json({ ok: true });
+      }
+      case "workout_delete":
+        await db.from("workouts").delete().eq("id", p.id);
+        return json({ ok: true });
+      case "subscribe": {
+        const s = p.subscription as { endpoint: string; keys: { p256dh: string; auth: string } };
+        await db.from("push_subs").upsert({ endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth }, { onConflict: "endpoint" });
+        return json({ ok: true });
+      }
+      case "test_push":
+        return json({ sent: await sendPush("Daily", "Les notifications marchent ✅") });
+      case "push_now":
+        return json(await cron(p.slot === "evening" ? "evening" : "morning"));
+      case "health":
+        return json(await importHealth(p));
+      default:
+        return json({ error: "action inconnue" }, 400);
+    }
+  } catch (e) {
+    console.error(e);
+    return json({ error: (e as Error).message ?? String(e) }, 500);
+  }
+});
