@@ -133,3 +133,4 @@ textarea.note { width: 100%; min-height: 64px; border: 1px solid var(--line); bo
 .login-box .btn { width: 100%; }
 .err { color: var(--late) !important; min-height: 1.4em; }
 .loading { color: var(--muted); text-align: center; padding: 40px 0; }
+.switch input { width: 24px; height: 24px; accent-color: var(--accent); }

@@ -49,16 +49,16 @@ function intervalStatus(t) {
   const logs = logsOf(t.id);
   const last = logs[0]?.day;
   const n = t.interval_days || 1;
-  if (!last) return { cls: "due", txt: "<b>Jamais noté</b> · touche « Fait » pour démarrer", left: 0, pct: 0, last };
+  if (!last) return { cls: "due", txt: "<b>Jamais noté</b>", sub: "Touche « Fait » pour démarrer le suivi", left: 0, pct: 0, last };
   const next = addDays(last, n);
   const left = diff(next, today());
   const since = diff(today(), last);
   const pct = Math.min(100, Math.max(4, (since / n) * 100));
-  const lastTxt = `${n >= 7 ? "Dernière fois" : "Dernière prise"} ${fmt(last)} (${ago(last)})`;
-  if (last === today()) return { cls: "ok", txt: `<b>Fait aujourd'hui</b> · prochain ${n === 1 ? "demain" : fmt(next)}`, left, pct: 4, last, doneToday: true };
-  if (left < 0) return { cls: "late", txt: `<b>En retard de ${-left} j</b> · ${lastTxt}`, left, pct, last };
-  if (left === 0) return { cls: "due", txt: `<b>À faire aujourd'hui</b> · ${lastTxt}`, left, pct, last };
-  return { cls: "", txt: `${lastTxt} · prochain ${left === 1 ? "<b>demain</b>" : `dans <b>${left} j</b>`}`, left, pct, last };
+  const sub = `Dernière fois : ${fmt(last)} · ${ago(last)}`;
+  if (last === today()) return { cls: "ok", txt: `<b>Fait aujourd'hui</b>`, sub: `Prochain : ${n === 1 ? "demain" : fmt(next)}`, left, pct: 4, last, doneToday: true };
+  if (left < 0) return { cls: "late", txt: `<b>En retard de ${-left} j</b>`, sub, left, pct, last };
+  if (left === 0) return { cls: "due", txt: `<b>À faire aujourd'hui</b>`, sub, left, pct, last };
+  return { cls: "", txt: `Prochain ${left === 1 ? "<b>demain</b>" : `dans <b>${left} j</b>`}`, sub, left, pct, last };
 }
 function streak(id) {
   const set = new Set(logsOf(id).map((l) => l.day));
@@ -104,8 +104,9 @@ function renderToday() {
         <div class="row">
           <div class="emoji">${esc(x.emoji)}</div>
           <div class="grow" data-a="detail" data-id="${x.id}">
-            <div class="name">${esc(x.name)} <span class="note-s">· ${x.interval_days === 1 ? "chaque jour" : x.interval_days === 2 ? "1 jour sur 2" : `tous les ${x.interval_days} j`}</span></div>
-            <div class="meta ${s.cls}">${s.txt}</div>
+            <div class="name">${esc(x.name)}</div>
+            <div class="meta ${s.cls}">${s.txt} <span class="note-s">· ${x.interval_days === 1 ? "chaque jour" : x.interval_days === 2 ? "1 jour sur 2" : `tous les ${x.interval_days} j`}</span></div>
+            <div class="meta">${s.sub}</div>
             <div class="bar ${s.cls}"><i style="width:${s.pct}%"></i></div>
           </div>
           <button class="done-btn ${s.doneToday ? "ok" : s.cls || "go"}" data-a="${s.doneToday ? "undo" : "done"}" data-id="${x.id}">${s.doneToday ? "✓ Fait" : "Fait"}</button>
@@ -145,7 +146,7 @@ function renderToday() {
       <div class="lbl"><span>Humeur</span></div>
       <div class="scale" data-k="mood">${["😞", "😕", "😐", "🙂", "😄"].map((e, i) => `<button class="${d.mood === i + 1 ? "on" : ""}" data-v="${i + 1}">${e}</button>`).join("")}</div>
       <div class="lbl" style="margin-top:14px"><span>Énergie</span></div>
-      <div class="scale" data-k="energy">${["🪫", "▁", "▃", "▅", "⚡️"].map((e, i) => `<button class="${d.energy === i + 1 ? "on" : ""}" data-v="${i + 1}">${e}</button>`).join("")}</div>
+      <div class="scale" data-k="energy">${["😴", "🥱", "🙂", "💪", "⚡️"].map((e, i) => `<button class="${d.energy === i + 1 ? "on" : ""}" data-v="${i + 1}">${e}</button>`).join("")}</div>
       <textarea class="note" id="dayNote" placeholder="Une note sur la journée…">${esc(d.note || "")}</textarea>
     </div>`;
 }
@@ -196,7 +197,7 @@ function renderHistory() {
       const logs = logsOf(x.id);
       const set = new Set(logs.map((l) => l.day));
       const last30 = logs.filter((l) => diff(today(), l.day) < 30).length;
-      return `<div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">${esc(x.emoji)} ${esc(x.name)}</div><div class="meta">${x.kind === "habit" ? `🔥 ${streak(x.id)} j · ` : ""}${last30} fois / 30 j</div></div>${heat(set)}</div>`;
+      return `<div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">${esc(x.emoji)} ${esc(x.name)}</div><div class="meta">${x.kind === "habit" && streak(x.id) > 1 ? `🔥 ${streak(x.id)} j · ` : ""}${last30} fois / 30 j</div></div>${heat(set)}</div>`;
     }).join("")}
     <div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">🏋️ Sport</div><div class="meta">${(S.workouts || []).filter((w) => diff(today(), w.day) < 30).length} séances / 30 j</div></div>${heat(wdays)}</div>
     <h2>Pas · 30 jours</h2><div class="card">${bars(series(30, "steps"), { fmtV: (v) => Math.round(v).toLocaleString("fr-FR") })}</div>
@@ -227,7 +228,7 @@ function renderSettings() {
       <p style="margin:0 0 10px">Rappel à <b>9 h</b> pour ce qui est dû, puis à <b>21 h</b> si ce n'est toujours pas fait.</p>
       ${!pushOk ? `<p class="note-s">Ce navigateur ne gère pas les notifications.</p>` :
         !standalone && /iPhone|iPad/.test(navigator.userAgent) ? `<p class="note-s">Sur iPhone, ajoute d'abord l'app à l'écran d'accueil (Partager → « Sur l'écran d'accueil »), puis ouvre-la depuis l'icône pour activer les notifications.</p>` :
-        `<div class="btns"><button class="btn primary" data-a="push-on">${Notification.permission === "granted" ? "Réactiver sur cet appareil" : "Activer les notifications"}</button><button class="btn" data-a="push-test">Tester</button></div>`}
+        `<div class="btns"><button class="btn primary" data-a="push-on">${Notification.permission === "granted" ? "Réactiver" : "Activer"}</button><button class="btn" data-a="push-test">Tester</button></div>`}
     </div>
 
     <h2>Apple Santé</h2>
