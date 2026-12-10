@@ -104,7 +104,7 @@ function renderToday() {
         <div class="row">
           <div class="emoji">${esc(x.emoji)}</div>
           <div class="grow" data-a="detail" data-id="${x.id}">
-            <div class="name">${esc(x.name)}</div>
+            <div class="name">${esc(x.name)} <span class="cal-ico">📅</span></div>
             <div class="meta ${s.cls}">${s.txt} <span class="note-s">· ${x.interval_days === 1 ? "chaque jour" : x.interval_days === 2 ? "1 jour sur 2" : `tous les ${x.interval_days} j`}</span></div>
             <div class="meta">${s.sub}</div>
             <div class="bar ${s.cls}"><i style="width:${s.pct}%"></i></div>
@@ -197,7 +197,7 @@ function renderHistory() {
       const logs = logsOf(x.id);
       const set = new Set(logs.map((l) => l.day));
       const last30 = logs.filter((l) => diff(today(), l.day) < 30).length;
-      return `<div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">${esc(x.emoji)} ${esc(x.name)}</div><div class="meta">${x.kind === "habit" && streak(x.id) > 1 ? `🔥 ${streak(x.id)} j · ` : ""}${last30} fois / 30 j</div></div>${heat(set)}</div>`;
+      return `<div class="card" style="margin-bottom:10px" data-a="detail" data-id="${x.id}"><div class="hhead"><div class="name">${esc(x.emoji)} ${esc(x.name)} <span class="note-s">›</span></div><div class="meta">${x.kind === "habit" && streak(x.id) > 1 ? `🔥 ${streak(x.id)} j · ` : ""}${last30} fois / 30 j</div></div>${heat(set)}</div>`;
     }).join("")}
     <div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">🏋️ Sport</div><div class="meta">${(S.workouts || []).filter((w) => diff(today(), w.day) < 30).length} séances / 30 j</div></div>${heat(wdays)}</div>
     <h2>Pas · 30 jours</h2><div class="card">${bars(series(30, "steps"), { fmtV: (v) => Math.round(v).toLocaleString("fr-FR") })}</div>
@@ -283,19 +283,53 @@ function trackerSheet(t) {
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 function detailSheet(t) {
-  const logs = logsOf(t.id).slice(0, 15);
+  let month = today().slice(0, 7); // AAAA-MM affiché
   sheet(`
     <h3>${esc(t.emoji)} ${esc(t.name)}</h3>
-    <p class="note-s" style="margin-top:-8px">${t.kind === "habit" ? "Habitude quotidienne" : `Tous les ${t.interval_days} j`} · ${logsOf(t.id).length} fois au total</p>
-    <div class="inline" style="align-items:flex-end">
-      <label class="field"><span>Oublié de noter ? Ajoute une date</span><input type="date" id="d-day" value="${today()}" max="${today()}"></label>
-      <button class="btn primary" id="d-add" style="margin-bottom:12px">Ajouter</button>
-    </div>
-    <ul class="list-dates">${logs.map((l) => `<li><span>${cap(fmt(l.day, { weekday: "long", day: "numeric", month: "long" }))} <span class="note-s">· ${ago(l.day)}</span></span><button data-del="${l.id}">Retirer</button></li>`).join("") || `<li class="note-s">Aucune date pour l'instant.</li>`}</ul>
+    <p class="note-s" style="margin-top:-8px">${t.kind === "habit" ? "Habitude quotidienne" : t.interval_days === 2 ? "1 jour sur 2" : `Tous les ${t.interval_days} j`} · touche un jour pour le cocher ou le décocher</p>
+    <div id="cal"></div>
     <div class="btns"><button class="btn block" id="d-edit">Modifier ce suivi</button></div>
   `, (el) => {
-    $("#d-add", el).onclick = async () => { const d = $("#d-day", el).value; if (!d) return; closeSheet(); await act("log", { tracker_id: t.id, day: d }, "Ajouté"); };
-    $$("[data-del]", el).forEach((b) => (b.onclick = async () => { closeSheet(); await act("unlog", { id: Number(b.dataset.del) }, "Retiré"); }));
+    const draw = () => {
+      const box = $("#cal", el); if (!box) return;
+      const done = new Set(logsOf(t.id).map((l) => l.day));
+      // jours prévus : à partir de la dernière fois, tous les N jours
+      const planned = new Set();
+      if (t.kind === "interval") {
+        const last = logsOf(t.id)[0]?.day;
+        let d = last ? addDays(last, t.interval_days || 1) : today();
+        if (d < today()) d = today();
+        for (let i = 0; i < 60 && d <= addDays(today(), 400); i++) { planned.add(d); d = addDays(d, t.interval_days || 1); }
+      }
+      const first = parse(month + "-01");
+      const offset = (first.getDay() + 6) % 7; // lundi = 0
+      const nDays = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+      let cells = "";
+      for (let i = 0; i < offset; i++) cells += "<span></span>";
+      let count = 0;
+      for (let k = 1; k <= nDays; k++) {
+        const d = `${month}-${pad(k)}`;
+        const fut = d > today();
+        if (done.has(d)) count++;
+        cells += `<button class="${done.has(d) ? "on" : ""} ${d === today() ? "today" : ""} ${planned.has(d) && !done.has(d) ? "plan" : ""}" data-day="${d}" ${fut ? "disabled" : ""}>${k}</button>`;
+      }
+      const label = first.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+      const isCur = month === today().slice(0, 7);
+      box.innerHTML = `
+        <div class="cal-head"><button data-m="-1" aria-label="Mois précédent">‹</button><b>${cap(label)}</b><button data-m="1" aria-label="Mois suivant">›</button></div>
+        <div class="cal">${["L", "M", "M", "J", "V", "S", "D"].map((x) => `<i>${x}</i>`).join("")}${cells}</div>
+        <div class="cal-legend"><span><i class="lg on"></i>Fait</span>${t.kind === "interval" ? `<span><i class="lg plan"></i>Prévu</span>` : ""}<span class="note-s">${count} fois ${isCur ? "ce mois-ci" : "ce mois"}</span></div>`;
+      $$("[data-m]", box).forEach((x) => (x.onclick = () => { const d = parse(month + "-01"); d.setMonth(d.getMonth() + Number(x.dataset.m)); month = iso(d).slice(0, 7); draw(); }));
+      $$("[data-day]", box).forEach((x) => (x.onclick = async () => {
+        const d = x.dataset.day;
+        if (done.has(d)) S.logs = S.logs.filter((l) => !(l.tracker_id === t.id && l.day === d));
+        else S.logs.push({ id: -Date.now(), tracker_id: t.id, day: d });
+        navigator.vibrate?.(10); draw(); render();
+        try { await api("toggle", { tracker_id: t.id, day: d }); } catch (e) { toast("Échec : " + e.message); }
+        await refresh(); draw();
+      }));
+    };
+    draw();
     $("#d-edit", el).onclick = () => trackerSheet(t);
   });
 }
