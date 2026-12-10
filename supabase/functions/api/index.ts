@@ -178,6 +178,7 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   let p: Record<string, unknown> = {};
   try { p = await req.json(); } catch { return json({ error: "JSON invalide" }, 400); }
+  if (!p.action && p.data) p.action = "health"; // Health Auto Export
   const c = await cfg();
 
   if (p.action === "cron") {
