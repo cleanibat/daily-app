@@ -191,7 +191,7 @@ async function state() {
   const [trackers, logs, days, workouts] = await Promise.all([
     db.from("trackers").select("*").order("sort").order("id"),
     db.from("logs").select("id,tracker_id,day,done_at,note,amount").gte("day", from).order("day", { ascending: false }),
-    db.from("days").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
+    db.from("days").select("*").gte("day", addDays(t, -400)).order("day", { ascending: false }),
     db.from("workouts").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
   ]);
   const c = await cfg();

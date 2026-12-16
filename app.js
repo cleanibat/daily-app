@@ -174,7 +174,7 @@ function renderToday() {
     <div class="stats">
       <div class="stat"><div class="v">${(d.steps ?? yd.steps) != null ? Number(d.steps ?? yd.steps).toLocaleString("fr-FR") : "–"}</div><div class="l">pas ${d.steps == null && yd.steps != null ? "(hier)" : ""}</div></div>
       <div class="stat"><div class="v">${hm(sleep)}</div><div class="l">sommeil</div></div>
-      <div class="stat"><div class="v">${lastWeight() ?? "–"}${lastWeight() ? "<small> kg</small>" : ""}</div><div class="l">poids</div></div>
+      <div class="stat tap" data-a="weight"><div class="v">${lastWeight() ?? "–"}${lastWeight() ? "<small> kg</small>" : ""}</div><div class="l">poids · ${weightHint()}</div></div>
     </div>
     ${healthDay ? "" : `<p class="note-s" style="margin:8px 6px">Pas encore de données Apple Santé : configure le Raccourci dans Réglages.</p>`}
 
@@ -186,6 +186,73 @@ function renderToday() {
       <div class="scale" data-k="energy">${["😴", "🥱", "🙂", "💪", "⚡️"].map((e, i) => `<button class="${d.energy === i + 1 ? "on" : ""}" data-v="${i + 1}">${e}</button>`).join("")}</div>
       <textarea class="note" id="dayNote" placeholder="Une note sur la journée…">${esc(d.note || "")}</textarea>
     </div>`;
+}
+// ---------- poids ----------
+// une pesée isolée varie d'un jour à l'autre : on raisonne en moyennes sur 2 semaines
+let wPeriod = 90;
+const weights = () => (S.days || []).filter((x) => x.weight != null).map((x) => ({ d: x.day, v: Number(x.weight) })).sort((a, b) => (a.d < b.d ? -1 : 1));
+const avg = (ws) => ws.reduce((n, w) => n + w.v, 0) / ws.length;
+const kg = (v, sign = false) => `${sign && v > 0 ? "+" : ""}${(Math.round(v * 10) / 10).toFixed(1).replace(".", ",").replace("-", "−")} kg`;
+// moyenne lissée à une date : pesées des 7 jours précédents
+function smoothAt(ws, d) { const pts = ws.filter((w) => w.d >= addDays(d, -6) && w.d <= d); return pts.length ? avg(pts) : null; }
+// écart entre la moyenne récente (14 j) et la moyenne autour d'il y a `days` jours
+function weightTrend(days) {
+  const ws = weights(); if (ws.length < 2) return null;
+  const last = ws.at(-1).d, recent = ws.filter((w) => w.d >= addDays(last, -13));
+  const target = addDays(today(), -days);
+  const past = ws.filter((w) => w.d >= addDays(target, -10) && w.d <= addDays(target, 10) && w.d < addDays(last, -13));
+  return past.length ? { delta: avg(recent) - avg(past), from: past[0].d } : null;
+}
+// à défaut de recul : écart depuis les premières pesées
+function weightSinceStart() {
+  const ws = weights(); if (ws.length < 2) return null;
+  const first = ws[0].d, last = ws.at(-1).d;
+  if (first >= addDays(last, -13)) return null;
+  return { delta: avg(ws.filter((w) => w.d >= addDays(last, -13))) - avg(ws.filter((w) => w.d <= addDays(first, 13))), from: first };
+}
+function weightHint() {
+  const t = weightTrend(30); if (t) return `${kg(t.delta, true)} / 30 j`;
+  const s = weightSinceStart(); if (s) return `${kg(s.delta, true)} depuis le ${fmt(s.from, { day: "numeric", month: "short" })}`;
+  return "toucher pour noter";
+}
+function weightChart(period) {
+  const ws = weights().filter((w) => w.d >= addDays(today(), -period));
+  if (!ws.length) return `<div class="empty">Pas encore de pesée sur cette période. Touche « poids » sur l'écran du jour pour en noter une.</div>`;
+  const start = addDays(today(), -period), span = period;
+  const sm = ws.map((w) => ({ d: w.d, v: smoothAt(weights(), w.d) }));
+  const vals = ws.map((w) => w.v).concat(sm.map((w) => w.v));
+  const min = Math.min(...vals) - 0.5, max = Math.max(...vals) + 0.5;
+  const X = (d) => (diff(d, start) / span) * 300, Y = (v) => 100 - ((v - min) / (max - min)) * 90;
+  const dots = ws.map((w) => `<circle cx="${X(w.d)}" cy="${Y(w.v)}" r="2.2" fill="var(--accent)" opacity=".35"/>`).join("");
+  const path = sm.length > 1 ? `<polyline points="${sm.map((w) => `${X(w.d)},${Y(w.v)}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>` : "";
+  const tr = weightTrend(period) || (period >= 90 ? weightSinceStart() : null);
+  const lastW = weights().at(-1);
+  return `<div class="chart"><svg viewBox="0 0 300 108" preserveAspectRatio="none" style="height:130px">${dots}${path}</svg>
+    <div class="lbl" style="margin:6px 4px 0"><span>${kg(min + 0.5)} – ${kg(max - 0.5)}</span><span>Points : pesées · ligne : moyenne 7 j</span></div>
+    <div class="w-sum">${tr ? `<b>${kg(tr.delta, true)}</b> ${weightTrend(period) ? `en ${period >= 365 ? "1 an" : period >= 180 ? "6 mois" : period >= 90 ? "3 mois" : "1 mois"}` : `depuis le ${fmt(tr.from, { day: "numeric", month: "short" })}`}` : "Pas encore assez de recul pour une tendance"} · dernière pesée ${kg(lastW.v)} le ${fmt(lastW.d, { day: "numeric", month: "short" })}</div></div>`;
+}
+function weightSheet() {
+  const ws = weights(), last = ws.at(-1);
+  sheet(`
+    <h3>⚖️ Poids</h3>
+    <p class="note-s" style="margin-top:-8px">Une pesée bouge d'un jour à l'autre : c'est la tendance sur plusieurs semaines qui compte.</p>
+    <div class="dose-box">
+      <div class="inline" style="align-items:flex-end">
+        <label class="field"><span>Poids (kg)</span><input id="w-kg" type="text" inputmode="decimal" placeholder="${last ? nfmt(last.v) : "75,0"}"></label>
+        <label class="field"><span>Jour</span><input id="w-day" type="date" value="${today()}" max="${today()}"></label>
+      </div>
+      <button class="btn primary block" id="w-save">Enregistrer la pesée</button>
+    </div>
+    <div class="w-trends">${[[30, "1 mois"], [90, "3 mois"], [180, "6 mois"], [365, "1 an"]].map(([d, l]) => { const t = weightTrend(d); return `<div><span class="note-s">${l}</span><b>${t ? kg(t.delta, true) : "–"}</b></div>`; }).join("")}</div>
+    ${ws.length ? `<div class="lbl" style="margin-top:14px"><span>Dernières pesées</span></div><ul class="list-dates">${ws.slice(-8).reverse().map((w) => `<li><span>${cap(fmt(w.d, { weekday: "long", day: "numeric", month: "long" }))} · <b>${kg(w.v)}</b></span><button data-wdel="${w.d}">Retirer</button></li>`).join("")}</ul>` : ""}
+  `, (el) => {
+    $("#w-save", el).onclick = async () => {
+      const v = Number($("#w-kg", el).value.replace(",", ".")); const d = $("#w-day", el).value || today();
+      if (!(v > 20 && v < 400)) return toast("Indique ton poids en kg");
+      closeSheet(); await act("day_save", { day: d, weight: Math.round(v * 10) / 10 }, `⚖️ ${kg(v)} noté`);
+    };
+    $$("[data-wdel]", el).forEach((b) => (b.onclick = async () => { closeSheet(); await act("day_save", { day: b.dataset.wdel, weight: "" }, "Pesée retirée"); }));
+  });
 }
 function lastWeight() { const w = (S.days || []).find((x) => x.weight != null); return w ? String(w.weight).replace(".", ",") : null; }
 
@@ -240,7 +307,7 @@ function renderHistory() {
     <h2>Pas · 30 jours</h2><div class="card">${bars(series(30, "steps"), { fmtV: (v) => Math.round(v).toLocaleString("fr-FR") })}</div>
     <h2>Sommeil · 30 jours</h2><div class="card">${bars(series(30, (d, r) => (r.sleep_min != null ? r.sleep_min / 60 : null)), { unit: " h", color: "#3b8fd6", fmtV: (v) => v.toFixed(1).replace(".", ",") })}</div>
     <h2>Minutes d'exercice · 30 jours</h2><div class="card">${bars(series(30, "exercise_min"), { unit: " min", color: "#e0703a" })}</div>
-    <h2>Poids · 90 jours</h2><div class="card">${line(series(90, (d, r) => (r.weight != null ? Number(r.weight) : null)), { unit: " kg" })}</div>
+    <h2>Poids <span class="w-per">${[[30, "1 m"], [90, "3 m"], [180, "6 m"], [365, "1 an"]].map(([d, l]) => `<button class="${wPeriod === d ? "on" : ""}" data-a="wperiod" data-p="${d}">${l}</button>`).join("")}</span></h2><div class="card">${weightChart(wPeriod)}</div>
     <h2>Humeur · 30 jours</h2><div class="card">${bars(series(30, "mood"), { color: "#d6a21e", fmtV: (v) => v })}</div>
     <h2>Dernières séances</h2><div class="card">${(S.workouts || []).slice(0, 12).map((w) => `<div class="row"><div class="grow"><div class="name">${esc(w.type)}${w.minutes ? ` · ${w.minutes} min` : ""}</div><div class="meta">${fmt(w.day)} · ${w.source === "santé" ? "Apple Santé" : "ajoutée à la main"}</div></div>${w.source === "manuel" ? `<button class="note-s" data-a="del-workout" data-id="${w.id}">Supprimer</button>` : ""}</div>`).join("") || `<div class="empty">Aucune séance.</div>`}</div>`;
 }
@@ -529,6 +596,8 @@ document.addEventListener("click", async (e) => {
     case "push-on": return enablePush();
     case "push-test": try { const r = await api("test_push"); toast(r.sent ? "Notification envoyée" : "Aucun appareil abonné : active d'abord"); } catch (err) { toast(err.message); } return;
     case "health-help": return healthSheet();
+    case "weight": return weightSheet();
+    case "wperiod": wPeriod = Number(a.dataset.p); return renderHistory();
     case "reload": location.reload(); return;
     case "logout": if (confirm("Se déconnecter de cet appareil ?")) logout(); return;
   }
