@@ -1,6 +1,6 @@
 // Boucle — service worker : coque hors ligne + notifications push.
-const CACHE = "boucle-v7";
-const SHELL = ["./", "index.html", "style.css?v=7", "app.js?v=7", "manifest.webmanifest", "icons/icon-192.png"];
+const CACHE = "boucle-v8";
+const SHELL = ["./", "index.html", "style.css?v=8", "app.js?v=8", "manifest.webmanifest", "icons/boucle-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", (e) => {
@@ -11,7 +11,7 @@ self.addEventListener("fetch", (e) => {
 });
 self.addEventListener("push", (e) => {
   let d = {}; try { d = e.data.json(); } catch { d = { title: "Boucle", body: e.data?.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || "Boucle", { body: d.body || "", icon: "icons/icon-192.png", badge: "icons/icon-192.png", data: { url: d.url || "./" }, tag: "boucle" }));
+  e.waitUntil(self.registration.showNotification(d.title || "Boucle", { body: d.body || "", icon: "icons/boucle-192.png", badge: "icons/boucle-192.png", data: { url: d.url || "./" }, tag: "boucle" }));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
