@@ -1,6 +1,6 @@
 // Boucle — service worker : coque hors ligne + notifications push.
-const CACHE = "boucle-v10";
-const SHELL = ["./", "index.html", "style.css?v=10", "app.js?v=10", "manifest.webmanifest", "icons/boucle-192.png"];
+const CACHE = "boucle-v11";
+const SHELL = ["./", "index.html", "style.css?v=11", "app.js?v=11", "manifest.webmanifest", "icons/boucle-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", (e) => {
