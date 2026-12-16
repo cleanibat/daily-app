@@ -1,4 +1,4 @@
-// Daily — app perso (web app installable). Données : Supabase via la fonction "api".
+// Boucle — app perso (web app installable). Données : Supabase via la fonction "api".
 const API = "https://roydmzpaflqocaaeppmi.supabase.co/functions/v1/api";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -355,7 +355,7 @@ function workoutSheet() {
 function healthSheet() {
   sheet(`
     <h3>Relier Apple Santé</h3>
-    <p class="note-s" style="margin-top:-8px">À faire une fois sur l'iPhone, dans l'app Raccourcis. Le Raccourci « Daily → Santé » se lance tout seul chaque soir.</p>
+    <p class="note-s" style="margin-top:-8px">À faire une fois sur l'iPhone, dans l'app Raccourcis. Le Raccourci « Boucle → Santé » se lance tout seul chaque soir.</p>
     <p><b>Adresse</b></p><div class="code">${API}</div>
     <p><b>Clé</b> (en-tête <code>x-key</code>)</p><div class="code">${esc(KEY)}</div>
     <div class="btns"><button class="btn" id="h-copy-url">Copier l'adresse</button><button class="btn" id="h-copy-key">Copier la clé</button></div>
@@ -371,7 +371,7 @@ function b64uToBytes(s) { const p = "=".repeat((4 - (s.length % 4)) % 4); const 
 async function enablePush() {
   try {
     const perm = await Notification.requestPermission();
-    if (perm !== "granted") return toast("Notifications refusées (Réglages iOS → Notifications → Daily)");
+    if (perm !== "granted") return toast("Notifications refusées (Réglages iOS → Notifications → Boucle)");
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(S.vapid_public) });

@@ -1,10 +1,10 @@
-# Relier Apple Santé à Daily (Raccourci iOS)
+# Relier Apple Santé à Boucle (Raccourci iOS)
 
-Le Raccourci lit tes données du jour dans Santé et les envoie à Daily. On le crée une fois, puis une automatisation le lance tous les soirs.
+Le Raccourci lit tes données du jour dans Santé et les envoie à Boucle. On le crée une fois, puis une automatisation le lance tous les soirs.
 
 L'adresse et la clé se copient depuis l'app : **Réglages → Apple Santé → Voir comment le configurer**.
 
-## 1. Créer le Raccourci « Daily → Santé »
+## 1. Créer le Raccourci « Boucle → Santé »
 
 App **Raccourcis** → **+** → ajoute ces actions dans l'ordre :
 
@@ -42,11 +42,11 @@ App **Raccourcis** → **+** → ajoute ces actions dans l'ordre :
       - `weight` (nombre) = `Poids`
 12. *Afficher le résultat* (pour le premier test ; tu peux l'enlever ensuite). Tu dois voir `{"days":1,"workouts":0}`.
 
-Nomme-le **Daily → Santé** et lance-le une fois à la main : iOS te demande l'autorisation de lire chaque donnée Santé, accepte tout.
+Nomme-le **Boucle → Santé** et lance-le une fois à la main : iOS te demande l'autorisation de lire chaque donnée Santé, accepte tout.
 
 ## 2. L'automatiser
 
-Raccourcis → onglet **Automatisation** → **+** → **Heure de la journée** → **22:30**, chaque jour → **Exécuter immédiatement** → choisis **Daily → Santé**.
+Raccourcis → onglet **Automatisation** → **+** → **Heure de la journée** → **22:30**, chaque jour → **Exécuter immédiatement** → choisis **Boucle → Santé**.
 
 - Relancer le Raccourci plusieurs fois dans la journée ne crée pas de doublon : il met à jour le jour en cours.
 - Santé est verrouillée quand l'iPhone est verrouillé : si l'envoi de 22 h 30 échoue, ajoute une 2ᵉ automatisation à une heure où tu as le téléphone en main, ou lance-le depuis un widget.
@@ -58,6 +58,6 @@ Le Raccourci envoie les **minutes d'exercice** du jour (Apple Watch). Pour avoir
 - URL : la même adresse
 - En-tête : `x-key` = ta clé
 - Format : JSON, avec les métriques *Step Count, Sleep Analysis, Weight & Body Mass, Apple Exercise Time, Active Energy* + **Workouts**
-- Daily reconnaît son format tout seul, rien d'autre à régler.
+- Boucle reconnaît son format tout seul, rien d'autre à régler.
 
 Sinon, le bouton **+ Séance** de l'app ajoute une séance en 2 tapes.

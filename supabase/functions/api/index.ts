@@ -1,4 +1,4 @@
-// Daily app — API unique. Auth : en-tête x-key (comparé au hash stocké dans config).
+// Boucle — API unique. Auth : en-tête x-key (comparé au hash stocké dans config).
 // Le cron (pg_cron toutes les heures) appelle { action: "cron" } avec l'en-tête x-cron.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
@@ -241,7 +241,7 @@ Deno.serve(async (req) => {
         return json({ ok: true });
       }
       case "test_push":
-        return json({ sent: await sendPush("Daily", "Les notifications marchent ✅") });
+        return json({ sent: await sendPush("Boucle", "Les notifications marchent ✅") });
       case "push_now":
         return json(await cron(p.slot === "evening" ? "evening" : "morning"));
       case "health":

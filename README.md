@@ -1,4 +1,4 @@
-# Daily
+# Boucle
 
 App perso de suivi quotidien (web app installable sur iPhone + Safari Mac).
 

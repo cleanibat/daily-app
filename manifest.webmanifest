@@ -1,6 +1,6 @@
 {
-  "name": "Daily",
-  "short_name": "Daily",
+  "name": "Boucle",
+  "short_name": "Boucle",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
