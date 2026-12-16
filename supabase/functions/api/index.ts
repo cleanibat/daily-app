@@ -39,12 +39,15 @@ async function sha256(s: string) {
 async function dueItems() {
   const t = today();
   const { data: trackers } = await db.from("trackers").select("*").eq("active", true).eq("kind", "interval").eq("remind", true);
-  const out: { id: number; name: string; emoji: string; left: number; doneToday: boolean }[] = [];
+  const out: { id: number; name: string; emoji: string; left: number; doneToday: boolean; dose: string }[] = [];
   for (const tr of trackers ?? []) {
     const { data: last } = await db.from("logs").select("day").eq("tracker_id", tr.id).order("day", { ascending: false }).limit(1);
     const lastDay = last?.[0]?.day as string | undefined;
     const left = lastDay ? dayDiff(addDays(lastDay, tr.interval_days ?? 1), t) : 0;
-    out.push({ id: tr.id, name: tr.name, emoji: tr.emoji, left, doneToday: lastDay === t });
+    // dose à prendre : dose par défaut, doublée le lendemain d'un oubli si le rattrapage est activé
+    const amount = tr.dose != null ? Number(tr.dose) * (tr.catch_up && lastDay && left < 0 ? 2 : 1) : null;
+    const dose = amount != null ? ` ${String(Math.round(amount * 100) / 100).replace(".", ",")}${tr.unit ? " " + tr.unit : ""}` : "";
+    out.push({ id: tr.id, name: tr.name, emoji: tr.emoji, left, doneToday: lastDay === t, dose: dose + (amount != null && tr.catch_up && lastDay && left < 0 ? " (rattrapage)" : "") });
   }
   return out;
 }
@@ -81,12 +84,12 @@ async function cron(force?: string) {
   if (slot === "morning") {
     const due = items.filter((i) => i.left <= 0 && !i.doneToday);
     if (!due.length) return { slot, sent: 0 };
-    const body = due.map((i) => `${i.emoji} ${i.name}${i.left < 0 ? ` (en retard de ${-i.left} j)` : ""}`).join(" · ");
+    const body = due.map((i) => `${i.emoji} ${i.name}${i.dose}${i.left < 0 && !i.dose.includes("rattrapage") ? ` (en retard de ${-i.left} j)` : ""}`).join(" · ");
     return { slot, sent: await sendPush("Aujourd'hui", body) };
   }
   const left = items.filter((i) => i.left <= 0 && !i.doneToday);
   if (!left.length) return { slot, sent: 0 };
-  return { slot, sent: await sendPush("Pas encore fait", left.map((i) => `${i.emoji} ${i.name}`).join(" · ")) };
+  return { slot, sent: await sendPush("Pas encore fait", left.map((i) => `${i.emoji} ${i.name}${i.dose}`).join(" · ")) };
 }
 
 // ---------- import Apple Santé ----------
@@ -159,13 +162,20 @@ async function importHealth(p: Record<string, unknown>) {
   return { days: rows.size, workouts: workouts.length };
 }
 
+// quantité d'une prise : celle envoyée, sinon la dose par défaut du suivi (rien si le suivi n'a pas de dose)
+async function amountFor(p: Record<string, unknown>) {
+  if (num(p.amount) !== null) return num(p.amount);
+  const { data } = await db.from("trackers").select("dose").eq("id", p.tracker_id).single();
+  return data?.dose ?? null;
+}
+
 // ---------- état ----------
 async function state() {
   const t = today();
   const from = addDays(t, -400);
   const [trackers, logs, days, workouts] = await Promise.all([
     db.from("trackers").select("*").order("sort").order("id"),
-    db.from("logs").select("id,tracker_id,day,done_at,note").gte("day", from).order("day", { ascending: false }),
+    db.from("logs").select("id,tracker_id,day,done_at,note,amount").gte("day", from).order("day", { ascending: false }),
     db.from("days").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
     db.from("workouts").select("*").gte("day", addDays(t, -120)).order("day", { ascending: false }),
   ]);
@@ -194,7 +204,7 @@ Deno.serve(async (req) => {
         return json(await state());
       case "log": {
         const day = isDay(p.day) ? p.day : today();
-        const { data, error } = await db.from("logs").insert({ tracker_id: p.tracker_id, day, note: p.note ?? null }).select().single();
+        const { data, error } = await db.from("logs").insert({ tracker_id: p.tracker_id, day, note: p.note ?? null, amount: await amountFor(p) }).select().single();
         if (error) throw error;
         return json(data);
       }
@@ -205,12 +215,12 @@ Deno.serve(async (req) => {
         const day = isDay(p.day) ? p.day : today();
         const { data: ex } = await db.from("logs").select("id").eq("tracker_id", p.tracker_id).eq("day", day);
         if (ex?.length) { await db.from("logs").delete().in("id", ex.map((e) => e.id)); return json({ done: false }); }
-        await db.from("logs").insert({ tracker_id: p.tracker_id, day });
+        await db.from("logs").insert({ tracker_id: p.tracker_id, day, amount: await amountFor(p) });
         return json({ done: true });
       }
       case "tracker_save": {
         const t = p.tracker as Record<string, unknown>;
-        const row = { name: t.name, emoji: t.emoji || "✅", kind: t.kind, interval_days: t.kind === "interval" ? Number(t.interval_days) || 1 : null, remind: !!t.remind, active: t.active !== false, sort: Number(t.sort) || 0 };
+        const row = { name: t.name, emoji: t.emoji || "✅", kind: t.kind, interval_days: t.kind === "interval" ? Number(t.interval_days) || 1 : null, remind: !!t.remind, active: t.active !== false, sort: Number(t.sort) || 0, dose: num(t.dose), unit: num(t.dose) === null ? null : String(t.unit ?? "").trim() || null, catch_up: num(t.dose) !== null && !!t.catch_up };
         const q = t.id ? db.from("trackers").update(row).eq("id", t.id) : db.from("trackers").insert(row);
         const { error } = await q;
         if (error) throw error;

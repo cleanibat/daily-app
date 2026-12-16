@@ -54,7 +54,7 @@ function intervalStatus(t) {
   const left = diff(next, today());
   const since = diff(today(), last);
   const pct = Math.min(100, Math.max(4, (since / n) * 100));
-  const sub = `Dernière fois : ${fmt(last)} · ${ago(last)}`;
+  const sub = `Dernière fois : ${fmt(last)} · ${ago(last)}${hasDose(t) && logs[0].amount != null ? ` · ${amt(dayTotal(t, last), t)}` : ""}`;
   if (last === today()) return { cls: "ok", txt: `<b>Fait aujourd'hui</b>`, sub: `Prochain : ${n === 1 ? "demain" : fmt(next)}`, left, pct: 4, last, doneToday: true };
   if (left < 0) return { cls: "late", txt: `<b>En retard de ${-left} j</b>`, sub, left, pct, last };
   if (left === 0) return { cls: "due", txt: `<b>À faire aujourd'hui</b>`, sub, left, pct, last };
@@ -65,6 +65,22 @@ function streak(id) {
   let d = set.has(today()) ? today() : addDays(today(), -1), n = 0;
   while (set.has(d)) { n++; d = addDays(d, -1); }
   return n;
+}
+// ---------- doses ----------
+const nfmt = (v) => String(Math.round(Number(v) * 100) / 100).replace(".", ",");
+const hasDose = (t) => t && t.dose != null && t.dose !== "";
+const amt = (v, t) => (v == null || v === "" ? "" : `${nfmt(v)}${t.unit ? " " + t.unit : ""}`);
+const dayTotal = (t, d) => logsOf(t.id).filter((l) => l.day === d).reduce((n, l) => n + (l.amount != null ? Number(l.amount) : 0), 0);
+// dose à prendre aujourd'hui : la dose par défaut, doublée le lendemain d'un oubli si le rattrapage est activé
+function suggested(t) {
+  if (!hasDose(t)) return { amount: null, catchUp: false };
+  const base = Number(t.dose), logs = logsOf(t.id), days = new Set(logs.map((l) => l.day));
+  let catchUp = false;
+  if (t.catch_up && logs.length && !days.has(today())) {
+    if (t.kind === "interval") catchUp = intervalStatus(t).left < 0;
+    else catchUp = !days.has(addDays(today(), -1)) && logs.some((l) => l.day < addDays(today(), -1));
+  }
+  return { amount: catchUp ? base * 2 : base, catchUp };
 }
 const dayRow = (d) => (S?.days || []).find((x) => x.day === d) || {};
 const hm = (min) => (min == null ? "–" : `${Math.floor(min / 60)} h ${pad(Math.round(min % 60))}`);
@@ -107,18 +123,31 @@ function renderToday() {
             <div class="name">${esc(x.name)} <span class="cal-ico">📅</span></div>
             <div class="meta ${s.cls}">${s.txt} <span class="note-s">· ${x.interval_days === 1 ? "chaque jour" : x.interval_days === 2 ? "1 jour sur 2" : `tous les ${x.interval_days} j`}</span></div>
             <div class="meta">${s.sub}</div>
+            ${(() => { const g = suggested(x); return g.catchUp ? `<div class="meta late"><b>Rattrapage : ${amt(g.amount, x)}</b> pour compenser l'oubli</div>` : ""; })()}
             <div class="bar ${s.cls}"><i style="width:${s.pct}%"></i></div>
           </div>
-          <button class="done-btn ${s.doneToday ? "ok" : s.cls || "go"}" data-a="${s.doneToday ? "undo" : "done"}" data-id="${x.id}">${s.doneToday ? "✓ Fait" : "Fait"}</button>
+          <button class="done-btn ${s.doneToday ? "ok" : s.cls || "go"}" data-a="${s.doneToday ? "undo" : "done"}" data-id="${x.id}">${s.doneToday ? `✓ ${hasDose(x) ? amt(dayTotal(x, t), x) : "Fait"}` : hasDose(x) ? amt(suggested(x).amount, x) : "Fait"}</button>
         </div>`).join("") || `<div class="empty">Rien à suivre pour l'instant.</div>`}
     </div>
 
     <h2>Habitudes <button data-a="add-habit">+ Ajouter</button></h2>
     <div class="card">
-      ${habits.length ? `<div class="chips">${habits.map((h) => {
+      ${habits.filter(hasDose).map((h) => {
+        const on = logsOf(h.id).some((l) => l.day === t); const st = streak(h.id); const g = suggested(h);
+        return `<div class="row">
+          <div class="emoji">${esc(h.emoji)}</div>
+          <div class="grow" data-a="detail" data-id="${h.id}">
+            <div class="name">${esc(h.name)} <span class="cal-ico">📅</span></div>
+            <div class="meta ${on ? "ok" : g.catchUp ? "late" : ""}">${on ? `<b>Pris aujourd'hui</b> · ${amt(dayTotal(h, t), h)}` : g.catchUp ? `<b>Rattrapage : ${amt(g.amount, h)}</b> · oublié hier` : "Pas encore pris aujourd'hui"}</div>
+            <div class="meta">Chaque jour · ${amt(h.dose, h)}${st > 1 ? ` · 🔥 ${st} j` : ""}</div>
+          </div>
+          <button class="done-btn ${on ? "ok" : g.catchUp ? "late" : "go"}" data-a="toggle" data-id="${h.id}">${on ? `✓ ${amt(dayTotal(h, t), h)}` : amt(g.amount, h)}</button>
+        </div>`;
+      }).join("")}
+      ${habits.filter((h) => !hasDose(h)).length ? `<div class="chips">${habits.filter((h) => !hasDose(h)).map((h) => {
         const on = logsOf(h.id).some((l) => l.day === t); const st = streak(h.id);
         return `<button class="chip ${on ? "on" : ""}" data-a="toggle" data-id="${h.id}">${esc(h.emoji)} ${esc(h.name)}${st > 1 ? ` <small>🔥${st}</small>` : ""}</button>`;
-      }).join("")}</div>` : `<div class="empty">Ajoute une habitude à cocher chaque jour (eau, lecture…).</div>`}
+      }).join("")}</div>` : habits.length ? "" : `<div class="empty">Ajoute une habitude à cocher chaque jour (eau, lecture…).</div>`}
     </div>
 
     <h2>Sport <button data-a="add-workout">+ Séance</button></h2>
@@ -264,18 +293,32 @@ function trackerSheet(t) {
     </div>
     <label class="field" id="f-int-wrap"><span>Tous les combien de jours ?</span><input id="f-int" type="number" min="1" inputmode="numeric" value="${t.interval_days || 2}"></label>
     <label class="switch" id="f-rem-wrap"><span>Me le rappeler (9 h / 21 h)</span><input id="f-rem" type="checkbox" ${t.remind !== false ? "checked" : ""}></label>
+    <label class="switch"><span>Avec une dose (g, gélules…)</span><input id="f-hasdose" type="checkbox" ${hasDose(t) ? "checked" : ""}></label>
+    <div id="f-dose-wrap">
+      <div class="inline">
+        <label class="field"><span>Dose par défaut</span><input id="f-dose" type="text" inputmode="decimal" value="${hasDose(t) ? nfmt(t.dose) : ""}" placeholder="5"></label>
+        <label class="field"><span>Unité</span><input id="f-unit" list="units" value="${esc(t.unit || "")}" placeholder="g"></label>
+      </div>
+      <datalist id="units"><option value="g"><option value="mg"><option value="µg"><option value="gélules"><option value="comprimés"><option value="ml"><option value="L"><option value="cuillères"><option value="UI"></datalist>
+      <label class="switch"><span>Rattraper un oubli (dose doublée le lendemain)</span><input id="f-catch" type="checkbox" ${t.catch_up ? "checked" : ""}></label>
+    </div>
     ${isNew ? "" : `<label class="switch"><span>Actif</span><input id="f-act" type="checkbox" ${t.active ? "checked" : ""}></label>`}
     <div class="btns"><button class="btn primary" id="f-save">Enregistrer</button></div>
     ${isNew ? "" : `<div class="btns"><button class="btn danger block" id="f-del">Supprimer (et son historique)</button></div>`}
   `, (el) => {
     let kind = t.kind;
+    const syncDose = () => { $("#f-dose-wrap", el).hidden = !$("#f-hasdose", el).checked; };
+    $("#f-hasdose", el).onchange = syncDose; syncDose();
     const sync = () => { $("#f-int-wrap", el).hidden = kind !== "interval"; $("#f-rem-wrap", el).hidden = kind !== "interval"; $$("#kind button", el).forEach((b) => b.classList.toggle("on", b.dataset.k === kind)); };
     $$("#kind button", el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; sync(); }));
     sync();
     $("#f-save", el).onclick = async () => {
       const name = $("#f-name", el).value.trim(); if (!name) return toast("Donne-lui un nom");
+      const withDose = $("#f-hasdose", el).checked;
+      const dose = withDose ? Number($("#f-dose", el).value.replace(",", ".")) : null;
+      if (withDose && !(dose > 0)) return toast("Indique la dose par défaut");
       closeSheet();
-      await act("tracker_save", { tracker: { id: t.id, name, emoji: $("#f-emoji", el).value.trim() || "✅", kind, interval_days: Number($("#f-int", el).value) || 1, remind: kind === "interval" && $("#f-rem", el).checked, active: isNew ? true : $("#f-act", el).checked, sort: t.sort ?? (S.trackers?.length || 0) + 1 } }, "Enregistré");
+      await act("tracker_save", { tracker: { id: t.id, name, emoji: $("#f-emoji", el).value.trim() || "✅", kind, interval_days: Number($("#f-int", el).value) || 1, remind: kind === "interval" && $("#f-rem", el).checked, active: isNew ? true : $("#f-act", el).checked, dose, unit: withDose ? $("#f-unit", el).value.trim() : null, catch_up: withDose && $("#f-catch", el).checked, sort: t.sort ?? (S.trackers?.length || 0) + 1 } }, "Enregistré");
     };
     $("#f-del", el)?.addEventListener("click", async () => { if (!confirm(`Supprimer « ${t.name} » et tout son historique ?`)) return; closeSheet(); await act("tracker_delete", { id: t.id }, "Supprimé"); });
   });
@@ -287,7 +330,18 @@ function detailSheet(t) {
   sheet(`
     <h3>${esc(t.emoji)} ${esc(t.name)}</h3>
     <p class="note-s" style="margin-top:-8px">${t.kind === "habit" ? "Habitude quotidienne" : t.interval_days === 2 ? "1 jour sur 2" : `Tous les ${t.interval_days} j`} · touche un jour pour le cocher ou le décocher</p>
+    ${hasDose(t) ? `
+    <div class="dose-box">
+      <div class="lbl"><span>Noter une prise</span><span id="d-hint"></span></div>
+      <div class="inline" style="align-items:flex-end">
+        <label class="field"><span>Quantité (${esc(t.unit || "dose")})</span><input id="d-amt" type="text" inputmode="decimal"></label>
+        <label class="field"><span>Jour</span><input id="d-day" type="date" value="${today()}" max="${today()}"></label>
+      </div>
+      <div class="chips" style="padding:0 0 10px" id="d-quick">${[0.5, 1, 2, 3].map((m) => `<button class="chip" data-m="${m}">×${nfmt(m)} · ${amt(Number(t.dose) * m, t)}</button>`).join("")}</div>
+      <button class="btn primary block" id="d-add">Noter cette prise</button>
+    </div>` : ""}
     <div id="cal"></div>
+    <div id="d-list"></div>
     <div class="btns"><button class="btn block" id="d-edit">Modifier ce suivi</button></div>
   `, (el) => {
     const draw = () => {
@@ -306,30 +360,57 @@ function detailSheet(t) {
       const nDays = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       let cells = "";
       for (let i = 0; i < offset; i++) cells += "<span></span>";
-      let count = 0;
+      let count = 0, total = 0;
       for (let k = 1; k <= nDays; k++) {
         const d = `${month}-${pad(k)}`;
         const fut = d > today();
         if (done.has(d)) count++;
-        cells += `<button class="${done.has(d) ? "on" : ""} ${d === today() ? "today" : ""} ${planned.has(d) && !done.has(d) ? "plan" : ""}" data-day="${d}" ${fut ? "disabled" : ""}>${k}</button>`;
+        const tot = hasDose(t) && done.has(d) ? dayTotal(t, d) : null;
+        if (tot) total += tot;
+        const odd = tot != null && tot !== Number(t.dose);
+        cells += `<button class="${done.has(d) ? "on" : ""} ${d === today() ? "today" : ""} ${planned.has(d) && !done.has(d) ? "plan" : ""} ${odd ? "odd" : ""}" data-day="${d}" ${fut ? "disabled" : ""}>${k}${odd ? `<small>${nfmt(tot)}</small>` : ""}</button>`;
       }
       const label = first.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
       const isCur = month === today().slice(0, 7);
       box.innerHTML = `
         <div class="cal-head"><button data-m="-1" aria-label="Mois précédent">‹</button><b>${cap(label)}</b><button data-m="1" aria-label="Mois suivant">›</button></div>
         <div class="cal">${["L", "M", "M", "J", "V", "S", "D"].map((x) => `<i>${x}</i>`).join("")}${cells}</div>
-        <div class="cal-legend"><span><i class="lg on"></i>Fait</span>${t.kind === "interval" ? `<span><i class="lg plan"></i>Prévu</span>` : ""}<span class="note-s">${count} fois ${isCur ? "ce mois-ci" : "ce mois"}</span></div>`;
+        <div class="cal-legend"><span><i class="lg on"></i>Fait</span>${t.kind === "interval" ? `<span><i class="lg plan"></i>Prévu</span>` : ""}<span class="note-s">${count} fois${hasDose(t) && total ? ` · ${amt(total, t)}` : ""} ${isCur ? "ce mois-ci" : "ce mois"}</span></div>`;
+      const lst = $("#d-list", el);
+      if (lst && hasDose(t)) {
+        const recent = logsOf(t.id).slice(0, 8);
+        lst.innerHTML = recent.length ? `<div class="lbl" style="margin-top:16px"><span>Dernières prises</span></div><ul class="list-dates">${recent.map((l) => `<li><span>${cap(fmt(l.day, { weekday: "long", day: "numeric", month: "long" }))} · <b>${amt(l.amount ?? t.dose, t)}</b></span><button data-del="${l.id}">Retirer</button></li>`).join("")}</ul>` : "";
+        $$("[data-del]", lst).forEach((b) => (b.onclick = async () => {
+          const id = Number(b.dataset.del); S.logs = S.logs.filter((l) => l.id !== id); draw(); render();
+          try { await api("unlog", { id }); } catch (e) { toast("Échec : " + e.message); }
+          await refresh(); draw();
+        }));
+      }
       $$("[data-m]", box).forEach((x) => (x.onclick = () => { const d = parse(month + "-01"); d.setMonth(d.getMonth() + Number(x.dataset.m)); month = iso(d).slice(0, 7); draw(); }));
       $$("[data-day]", box).forEach((x) => (x.onclick = async () => {
         const d = x.dataset.day;
         if (done.has(d)) S.logs = S.logs.filter((l) => !(l.tracker_id === t.id && l.day === d));
-        else S.logs.push({ id: -Date.now(), tracker_id: t.id, day: d });
+        else S.logs.push({ id: -Date.now(), tracker_id: t.id, day: d, amount: hasDose(t) ? Number(t.dose) : null });
         navigator.vibrate?.(10); draw(); render();
-        try { await api("toggle", { tracker_id: t.id, day: d }); } catch (e) { toast("Échec : " + e.message); }
+        try { await api("toggle", { tracker_id: t.id, day: d, amount: hasDose(t) ? Number(t.dose) : null }); } catch (e) { toast("Échec : " + e.message); }
         await refresh(); draw();
       }));
     };
     draw();
+    if (hasDose(t)) {
+      const g = suggested(t);
+      $("#d-amt", el).value = nfmt(g.amount);
+      $("#d-hint", el).textContent = g.catchUp ? "Rattrapage proposé" : "";
+      $$("#d-quick .chip", el).forEach((c) => (c.onclick = () => { $("#d-amt", el).value = nfmt(Number(t.dose) * Number(c.dataset.m)); $$("#d-quick .chip", el).forEach((x) => x.classList.toggle("on", x === c)); }));
+      $("#d-add", el).onclick = async () => {
+        const v = Number($("#d-amt", el).value.replace(",", ".")); const d = $("#d-day", el).value || today();
+        if (!(v > 0)) return toast("Indique une quantité");
+        S.logs.push({ id: -Date.now(), tracker_id: t.id, day: d, amount: v }); draw(); render();
+        toast(`${t.emoji} ${amt(v, t)} noté`);
+        try { await api("log", { tracker_id: t.id, day: d, amount: v }); } catch (e) { toast("Échec : " + e.message); }
+        await refresh(); draw();
+      };
+    }
     $("#d-edit", el).onclick = () => trackerSheet(t);
   });
 }
@@ -398,9 +479,9 @@ document.addEventListener("click", async (e) => {
   const a = e.target.closest("[data-a]"); if (!a) return;
   const id = Number(a.dataset.id); const tr = (S?.trackers || []).find((x) => x.id === id);
   switch (a.dataset.a) {
-    case "done": a.textContent = "✓"; a.className = "done-btn ok"; navigator.vibrate?.(15); return act("log", { tracker_id: id, day: today() }, `${tr.emoji} noté`);
+    case "done": a.textContent = "✓"; a.className = "done-btn ok"; navigator.vibrate?.(15); return act("log", { tracker_id: id, day: today(), amount: suggested(tr).amount }, hasDose(tr) ? `${tr.emoji} ${amt(suggested(tr).amount, tr)} noté` : `${tr.emoji} noté`);
     case "undo": { const l = logsOf(id).find((x) => x.day === today()); if (l) return act("unlog", { id: l.id }, "Annulé"); return; }
-    case "toggle": a.classList.toggle("on"); navigator.vibrate?.(10); return act("toggle", { tracker_id: id, day: today() });
+    case "toggle": { const g = suggested(tr); if (a.classList.contains("chip")) a.classList.toggle("on"); navigator.vibrate?.(10); return act("toggle", { tracker_id: id, day: today(), amount: g.amount }); }
     case "detail": return detailSheet(tr);
     case "edit": return trackerSheet(tr);
     case "add-interval": return trackerSheet({ kind: "interval", interval_days: 2, remind: true, emoji: "💊" });

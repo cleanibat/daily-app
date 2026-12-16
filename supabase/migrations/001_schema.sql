@@ -68,3 +68,7 @@ insert into trackers (name, emoji, kind, interval_days, sort) values
 -- 002
 alter table days add column exercise_min int, add column active_kcal int;
 insert into config(key,value) values ('push_hours','9,21');
+
+-- 003 doses
+alter table trackers add column dose numeric, add column unit text, add column catch_up boolean not null default false;
+alter table logs add column amount numeric;
