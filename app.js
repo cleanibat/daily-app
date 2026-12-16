@@ -69,6 +69,11 @@ function streak(id) {
   return n;
 }
 // ---------- doses ----------
+const UNIT_GROUPS = [
+  ["Poids", ["µg", "mg", "g", "kg"]],
+  ["Liquide", ["gouttes", "ml", "cl", "L"]],
+  ["Autres", ["gélules", "comprimés", "cuillères", "doses", "UI"]],
+];
 const nfmt = (v) => String(Math.round(Number(v) * 100) / 100).replace(".", ",");
 const hasDose = (t) => t && t.dose != null && t.dose !== "";
 const amt = (v, t) => (v == null || v === "" ? "" : `${nfmt(v)}${t.unit ? " " + t.unit : ""}`);
@@ -299,9 +304,10 @@ function trackerSheet(t) {
     <div id="f-dose-wrap">
       <div class="inline">
         <label class="field"><span>Dose par défaut</span><input id="f-dose" type="text" inputmode="decimal" value="${hasDose(t) ? nfmt(t.dose) : ""}" placeholder="5"></label>
-        <label class="field"><span>Unité</span><input id="f-unit" list="units" value="${esc(t.unit || "")}" placeholder="g"></label>
+        <label class="field"><span>Unité</span><input id="f-unit" value="${esc(t.unit || "")}" placeholder="g, mg, ml…"></label>
       </div>
-      <datalist id="units"><option value="g"><option value="mg"><option value="µg"><option value="gélules"><option value="comprimés"><option value="ml"><option value="L"><option value="cuillères"><option value="UI"></datalist>
+      ${UNIT_GROUPS.map(([label, units]) => `<div class="unit-row"><span class="note-s">${label}</span><div class="chips" style="padding:4px 0 8px">${units.map((u) => `<button type="button" class="chip unit ${t.unit === u ? "on" : ""}" data-u="${esc(u)}">${esc(u)}</button>`).join("")}</div></div>`).join("")}
+      <p class="note-s" style="margin:0 0 8px">Une autre unité ? Tape-la dans le champ « Unité ».</p>
       <label class="switch"><span>Rattraper un oubli (dose doublée le lendemain)</span><input id="f-catch" type="checkbox" ${t.catch_up ? "checked" : ""}></label>
     </div>
     ${isNew ? "" : `<label class="switch"><span>Actif</span><input id="f-act" type="checkbox" ${t.active ? "checked" : ""}></label>`}
@@ -311,6 +317,10 @@ function trackerSheet(t) {
     let kind = t.kind;
     const syncDose = () => { $("#f-dose-wrap", el).hidden = !$("#f-hasdose", el).checked; };
     $("#f-hasdose", el).onchange = syncDose; syncDose();
+    // pastilles d'unités : un toucher remplit le champ, le champ reste libre
+    const syncUnits = () => $$(".chip.unit", el).forEach((c) => c.classList.toggle("on", c.dataset.u === $("#f-unit", el).value.trim()));
+    $$(".chip.unit", el).forEach((c) => (c.onclick = () => { $("#f-unit", el).value = c.dataset.u; syncUnits(); }));
+    $("#f-unit", el).oninput = syncUnits;
     const sync = () => { $("#f-int-wrap", el).hidden = kind !== "interval"; $("#f-rem-wrap", el).hidden = kind !== "interval"; $$("#kind button", el).forEach((b) => b.classList.toggle("on", b.dataset.k === kind)); };
     $$("#kind button", el).forEach((b) => (b.onclick = () => { kind = b.dataset.k; sync(); }));
     sync();
