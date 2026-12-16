@@ -105,6 +105,8 @@ const num = (v: unknown) => {
 async function importHealth(p: Record<string, unknown>) {
   // envoi « réveil » : un seul par journée (une alarme de 19 h 50 ne doit pas refaire l'envoi)
   if (p.mode === "reveil" && !p.force) {
+    // après 17 h, une alarme n'est pas un réveil (rendez-vous du soir) : on ignore
+    if (parisHour() >= 17) return { skipped: "alarme du soir, pas un réveil" };
     const { data: last } = await db.from("config").select("value").eq("key", "last_reveil_day").maybeSingle();
     if (last?.value === today()) return { skipped: "déjà reçu aujourd'hui" };
     await db.from("config").upsert({ key: "last_reveil_day", value: today() }, { onConflict: "key" });
