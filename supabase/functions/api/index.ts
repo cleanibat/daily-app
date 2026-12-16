@@ -103,6 +103,12 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : null;
 };
 async function importHealth(p: Record<string, unknown>) {
+  // envoi « réveil » : un seul par journée (une alarme de 19 h 50 ne doit pas refaire l'envoi)
+  if (p.mode === "reveil" && !p.force) {
+    const { data: last } = await db.from("config").select("value").eq("key", "last_reveil_day").maybeSingle();
+    if (last?.value === today()) return { skipped: "déjà reçu aujourd'hui" };
+    await db.from("config").upsert({ key: "last_reveil_day", value: today() }, { onConflict: "key" });
+  }
   const rows = new Map<string, Record<string, number | null>>();
   const row = (d: string) => rows.get(d) ?? (rows.set(d, {}), rows.get(d)!);
   const workouts: { day: string; type: string; minutes: number | null; kcal: number | null; start_at: string | null }[] = [];
