@@ -139,7 +139,8 @@ async function importHealth(p: Record<string, unknown>) {
     const d = isDay(p.day) ? (p.day as string) : today();
     const r = row(d);
     if (num(p.steps) !== null) r.steps = num(p.steps);
-    if (num(p.sleep_min) !== null) r.sleep_min = num(p.sleep_min);
+    // le Raccourci peut envoyer la durée en secondes, minutes ou heures : on la ramène en minutes
+    if (num(p.sleep_min) !== null) { const v = num(p.sleep_min)!; r.sleep_min = v > 1440 ? v / 60 : v > 0 && v <= 16 ? v * 60 : v; }
     else if (num(p.sleep_hours) !== null) r.sleep_min = num(p.sleep_hours)! * 60;
     if (num(p.weight) !== null) r.weight = num(p.weight);
     if (num(p.exercise_min) !== null) r.exercise_min = num(p.exercise_min);
