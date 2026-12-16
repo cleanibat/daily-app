@@ -56,7 +56,7 @@ function intervalStatus(t) {
   const left = diff(next, today());
   const since = diff(today(), last);
   const pct = Math.min(100, Math.max(4, (since / n) * 100));
-  const sub = `Dernière fois : ${fmt(last)} · ${ago(last)}${hasDose(t) && logs[0].amount != null ? ` · ${amt(dayTotal(t, last), t)}` : ""}`;
+  const sub = `Dernière fois : ${fmt(last)} · ${ago(last)}${hasDose(t) ? ` · ${amt(dayTotal(t, last), t)}` : ""}`;
   if (last === today()) return { cls: "ok", txt: `<b>Fait aujourd'hui</b>`, sub: `Prochain : ${n === 1 ? "demain" : fmt(next)}`, left, pct: 4, last, doneToday: true };
   if (left < 0) return { cls: "late", txt: `<b>En retard de ${-left} j</b>`, sub, left, pct, last };
   if (left === 0) return { cls: "due", txt: `<b>À faire aujourd'hui</b>`, sub, left, pct, last };
@@ -77,7 +77,8 @@ const UNIT_GROUPS = [
 const nfmt = (v) => String(Math.round(Number(v) * 100) / 100).replace(".", ",");
 const hasDose = (t) => t && t.dose != null && t.dose !== "";
 const amt = (v, t) => (v == null || v === "" ? "" : `${nfmt(v)}${t.unit ? " " + t.unit : ""}`);
-const dayTotal = (t, d) => logsOf(t.id).filter((l) => l.day === d).reduce((n, l) => n + (l.amount != null ? Number(l.amount) : 0), 0);
+// une prise notée avant le réglage de la dose compte comme la dose par défaut
+const dayTotal = (t, d) => logsOf(t.id).filter((l) => l.day === d).reduce((n, l) => n + (l.amount != null ? Number(l.amount) : Number(t.dose) || 0), 0);
 // dose à prendre aujourd'hui : la dose par défaut, doublée le lendemain d'un oubli si le rattrapage est activé
 function suggested(t) {
   if (!hasDose(t)) return { amount: null, catchUp: false };
@@ -281,10 +282,35 @@ function renderSettings() {
 
 // ---------- feuilles (bottom sheets) ----------
 function sheet(html, onMount) {
-  const s = $("#sheet"); $(".sheet-card", s).innerHTML = html; s.hidden = false;
-  onMount?.($(".sheet-card", s));
+  const s = $("#sheet"), card = $(".sheet-card", s);
+  card.innerHTML = `<button class="sheet-x" aria-label="Fermer" data-close>✕</button>` + html;
+  card.style.transform = ""; card.scrollTop = 0; s.hidden = false;
+  $("[data-close]", card).onclick = closeSheet;
+  onMount?.(card);
 }
-function closeSheet() { $("#sheet").hidden = true; }
+function closeSheet() { const s = $("#sheet"); s.hidden = true; $(".sheet-card", s).style.transform = ""; }
+
+// fermer la fiche en la balayant vers le bas (quand elle est en haut de son défilement)
+(() => {
+  const card = $(".sheet-card");
+  let y0 = null, dy = 0;
+  card.addEventListener("touchstart", (e) => {
+    if (card.scrollTop > 0 || e.target.closest("input, textarea")) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0; card.style.transition = "none";
+  }, { passive: true });
+  card.addEventListener("touchmove", (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0) { card.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); }
+  }, { passive: false });
+  card.addEventListener("touchend", () => {
+    if (y0 === null) return;
+    card.style.transition = "transform .2s";
+    if (dy > 90) { card.style.transform = "translateY(100%)"; setTimeout(closeSheet, 180); }
+    else card.style.transform = "";
+    y0 = null;
+  });
+})();
 
 function trackerSheet(t) {
   const isNew = !t.id;

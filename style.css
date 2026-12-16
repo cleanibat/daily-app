@@ -160,3 +160,8 @@ textarea.note { width: 100%; min-height: 64px; border: 1px solid var(--line); bo
 .cal button { position: relative; line-height: 1; }
 .cal button small { position: absolute; bottom: 3px; left: 0; right: 0; font-size: 9px; font-weight: 600; opacity: .9; }
 .cal button.odd { padding-bottom: 8px; }
+/* fiche : bouton fermer + champ date qui ne déborde pas */
+.sheet-card { position: absolute; touch-action: pan-y; }
+.sheet-x { position: sticky; top: 0; float: right; margin: -4px -6px 0 0; width: 34px; height: 34px; border-radius: 17px; background: var(--chip); color: var(--muted); font-size: 15px; z-index: 2; }
+.field { min-width: 0; }
+.field input[type=date] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; display: block; text-align: left; }
