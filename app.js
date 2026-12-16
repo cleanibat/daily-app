@@ -10,7 +10,9 @@ let view = "today";
 // ---------- dates (heure locale de l'appareil) ----------
 const pad = (n) => String(n).padStart(2, "0");
 const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const today = () => iso(new Date());
+// une journée se termine à 5 h du matin : cocher à 1 h compte pour la veille
+const DAY_END_HOUR = 5;
+const today = () => iso(new Date(Date.now() - DAY_END_HOUR * 3600000));
 const parse = (s) => new Date(s + "T12:00:00");
 const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
 const diff = (a, b) => Math.round((parse(a) - parse(b)) / 86400000); // a - b en jours
@@ -159,7 +161,7 @@ function renderToday() {
           <div class="meta">${lastW ? `Dernière séance ${fmt(lastW.day)} (<b>${ago(lastW.day)}</b>)` : "Elles arrivent d'Apple Santé ou s'ajoutent à la main"} · ${weekW.length} cette semaine</div>
         </div>
       </div>
-      ${d.exercise_min != null ? `<div class="row"><div class="emoji">⏱️</div><div class="grow"><div class="name">${d.exercise_min} min d'exercice</div><div class="meta">Aujourd'hui (anneau vert)${d.active_kcal ? ` · ${d.active_kcal} kcal actives` : ""}</div></div></div>` : ""}
+      ${d.exercise_min != null ? `<div class="row"><div class="emoji">⏱️</div><div class="grow"><div class="name">${d.exercise_min} min d'exercice</div><div class="meta">Aujourd'hui${d.active_kcal ? ` · ${d.active_kcal} kcal actives` : ""}</div></div></div>` : ""}
     </div>
 
     <h2>Santé</h2>

@@ -16,7 +16,9 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 const TZ = "Europe/Paris";
-const today = (d = new Date()) => new Intl.DateTimeFormat("fr-CA", { timeZone: TZ }).format(d); // YYYY-MM-DD
+const DAY_END_HOUR = 5; // une journée se termine à 5 h du matin (salle à minuit = la veille)
+const today = (d = new Date()) => new Intl.DateTimeFormat("fr-CA", { timeZone: TZ }).format(new Date(d.getTime() - DAY_END_HOUR * 3600000)); // YYYY-MM-DD
+const dayOf = (s: string) => { const t = Date.parse(s.replace(" ", "T").replace(/ ([+-]\d{2})(\d{2})$/, "$1:$2")); return Number.isFinite(t) ? today(new Date(t)) : s.slice(0, 10); };
 const parisHour = () => Number(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).find((x) => x.type === "hour")!.value);
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(a + "T12:00:00Z") - Date.parse(b + "T12:00:00Z")) / 86400000);
 const addDays = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -129,22 +131,24 @@ async function importHealth(p: Record<string, unknown>) {
     }
     for (const w of (data.workouts ?? []) as Record<string, unknown>[]) {
       const start = String(w.start ?? "");
-      const d = start.slice(0, 10);
+      const d = dayOf(start);
       if (!isDay(d)) continue;
       const dur = num(w.duration);
       const kcal = num((w.activeEnergyBurned as { qty?: unknown })?.qty ?? w.activeEnergy);
       workouts.push({ day: d, type: String(w.name ?? "Séance"), minutes: dur === null ? null : Math.round(dur > 600 ? dur / 60 : dur), kcal: kcal === null ? null : Math.round(kcal), start_at: start.replace(" ", "T").replace(/ ([+-]\d{2})(\d{2})$/, "$1:$2") || null });
     }
   } else {
-    const d = isDay(p.day) ? (p.day as string) : today();
+    const reveil = p.mode === "reveil";
+    const d = isDay(p.day) ? (p.day as string) : reveil ? addDays(today(), -1) : today();
     const r = row(d);
+    const rs = reveil ? row(today()) : r; // la nuit va sur le jour du réveil
     if (num(p.steps) !== null) r.steps = num(p.steps);
     // le Raccourci peut envoyer la durée en secondes, minutes ou heures : on la ramène en minutes
-    if (num(p.sleep_min) !== null) { const v = num(p.sleep_min)!; r.sleep_min = v > 1440 ? v / 60 : v > 0 && v <= 16 ? v * 60 : v; }
-    else if (num(p.sleep_hours) !== null) r.sleep_min = num(p.sleep_hours)! * 60;
+    if (num(p.sleep_min) !== null) { const v = num(p.sleep_min)!; rs.sleep_min = v > 1440 ? v / 60 : v > 0 && v <= 16 ? v * 60 : v; }
+    else if (num(p.sleep_hours) !== null) rs.sleep_min = num(p.sleep_hours)! * 60;
     // 0 = pas de pesée dans Santé : on n'écrase pas le poids
-    if ((num(p.weight) ?? 0) > 0) r.weight = num(p.weight);
-    if (r.sleep_min === 0) delete r.sleep_min; // 0 = pas de nuit enregistrée
+    if ((num(p.weight) ?? 0) > 0) rs.weight = num(p.weight);
+    if (rs.sleep_min === 0) delete rs.sleep_min; // 0 = pas de nuit enregistrée
     if (num(p.exercise_min) !== null) r.exercise_min = num(p.exercise_min);
     if (num(p.active_kcal) !== null) r.active_kcal = num(p.active_kcal);
     for (const w of (Array.isArray(p.workouts) ? p.workouts : []) as Record<string, unknown>[]) {
