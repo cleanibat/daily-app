@@ -142,7 +142,9 @@ async function importHealth(p: Record<string, unknown>) {
     // le Raccourci peut envoyer la durée en secondes, minutes ou heures : on la ramène en minutes
     if (num(p.sleep_min) !== null) { const v = num(p.sleep_min)!; r.sleep_min = v > 1440 ? v / 60 : v > 0 && v <= 16 ? v * 60 : v; }
     else if (num(p.sleep_hours) !== null) r.sleep_min = num(p.sleep_hours)! * 60;
-    if (num(p.weight) !== null) r.weight = num(p.weight);
+    // 0 = pas de pesée dans Santé : on n'écrase pas le poids
+    if ((num(p.weight) ?? 0) > 0) r.weight = num(p.weight);
+    if (r.sleep_min === 0) delete r.sleep_min; // 0 = pas de nuit enregistrée
     if (num(p.exercise_min) !== null) r.exercise_min = num(p.exercise_min);
     if (num(p.active_kcal) !== null) r.active_kcal = num(p.active_kcal);
     for (const w of (Array.isArray(p.workouts) ? p.workouts : []) as Record<string, unknown>[]) {
