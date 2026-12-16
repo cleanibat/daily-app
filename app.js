@@ -201,7 +201,7 @@ function renderHistory() {
     }).join("")}
     <div class="card" style="margin-bottom:10px"><div class="hhead"><div class="name">🏋️ Sport</div><div class="meta">${(S.workouts || []).filter((w) => diff(today(), w.day) < 30).length} séances / 30 j</div></div>${heat(wdays)}</div>
     <h2>Pas · 30 jours</h2><div class="card">${bars(series(30, "steps"), { fmtV: (v) => Math.round(v).toLocaleString("fr-FR") })}</div>
-    <h2>Sommeil · 30 jours</h2><div class="card">${bars(series(30, (d, r) => (r.sleep_min != null ? r.sleep_min / 60 : null)), { unit: " h", color: "#6b7fd7", fmtV: (v) => v.toFixed(1).replace(".", ",") })}</div>
+    <h2>Sommeil · 30 jours</h2><div class="card">${bars(series(30, (d, r) => (r.sleep_min != null ? r.sleep_min / 60 : null)), { unit: " h", color: "#3b8fd6", fmtV: (v) => v.toFixed(1).replace(".", ",") })}</div>
     <h2>Minutes d'exercice · 30 jours</h2><div class="card">${bars(series(30, "exercise_min"), { unit: " min", color: "#e0703a" })}</div>
     <h2>Poids · 90 jours</h2><div class="card">${line(series(90, (d, r) => (r.weight != null ? Number(r.weight) : null)), { unit: " kg" })}</div>
     <h2>Humeur · 30 jours</h2><div class="card">${bars(series(30, "mood"), { color: "#d6a21e", fmtV: (v) => v })}</div>
